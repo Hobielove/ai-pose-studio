@@ -1,8 +1,9 @@
 import type { ComfyTaskHandle } from '@/services/aiGenerator'
+import type { GlobalStoreTaskHandle } from '@/services/globalstore'
 import type { PixAiTaskHandle } from '@/services/pixai'
 import type { GenerationSnapshot, ImageProviderId } from '@/types/gallery'
 
-export type TaskHandle = ComfyTaskHandle | PixAiTaskHandle
+export type TaskHandle = ComfyTaskHandle | PixAiTaskHandle | GlobalStoreTaskHandle
 export interface ActiveTask {
   task?: TaskHandle
   paused?: boolean
@@ -19,5 +20,6 @@ export function migrateActiveTask(record: ActiveTask): ActiveTask {
 }
 export function taskHistoryId(task?: TaskHandle): string {
   if (!task) return crypto.randomUUID()
-  return task.provider === 'pixai' ? `pixai:${task.baseUrl}:${task.taskId}` : `comfy:${task.baseUrl}:${task.promptId}`
+  if (task.provider === 'pixai' || task.provider === 'globalstore') return `${task.provider}:${task.baseUrl}:${task.taskId}`
+  return `comfy:${task.baseUrl}:${task.promptId}`
 }
