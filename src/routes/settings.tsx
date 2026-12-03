@@ -17,8 +17,9 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { detectComfyUi, PROVIDER_META } from '@/services/aiGenerator'
+import { DEFAULT_GLOBALSTORE_PARAMS, GLOBALSTORE_ASPECT_RATIOS, GLOBALSTORE_RESOLUTIONS } from '@/services/globalstore'
 import { useStudio } from '@/store/studioStore'
-import type { ImagePassMode, ImageProviderId } from '@/types/gallery'
+import type { GlobalStoreParams, ImagePassMode, ImageProviderId } from '@/types/gallery'
 import { ComfyConnectionStatus } from '@/components/studio/ComfyConnectionStatus'
 import { COMFY_CONNECTION_LABELS } from '@/store/useComfyConnection'
 import { t } from '@/i18n'
@@ -28,10 +29,10 @@ export const Route = createFileRoute('/settings')({
   component: SettingsPage,
 })
 
-const PROVIDER_ORDER: ImageProviderId[] = ['gemini', 'gpt', 'qwen', 'doubao', 'pixai', 'comfyui']
+const PROVIDER_ORDER: ImageProviderId[] = ['gemini', 'gpt', 'qwen', 'doubao', 'globalstore', 'pixai', 'comfyui']
 
 function SettingsPage() {
-  const { apiConfig, updateApiConfig, updateProviderConfig, comfyConnection } = useStudio()
+  const { apiConfig, updateApiConfig, updateProviderConfig, updateGlobalStoreParams, comfyConnection } = useStudio()
   const [showKey, setShowKey] = useState(false)
   const [testingComfy, setTestingComfy] = useState(false)
 
@@ -70,8 +71,7 @@ function SettingsPage() {
         }
       />
 
-      {/* 五大协议切换标签 */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
         {PROVIDER_ORDER.map((id) => {
           const itemMeta = PROVIDER_META[id]
           const isActive = pid === id
@@ -132,6 +132,7 @@ function SettingsPage() {
                   baseUrl: meta.defaultBaseUrl,
                   model: meta.models[0].value,
                 })
+                if (pid === 'globalstore') updateGlobalStoreParams({ ...DEFAULT_GLOBALSTORE_PARAMS })
                 toast.success(t('已恢复默认'))
               }}
             >
@@ -201,6 +202,21 @@ function SettingsPage() {
           </Field>
         )}
 
+        {pid === 'globalstore' && <>
+          <Field label={t('输出比例')}>
+            <Select value={apiConfig.globalstoreParams.aspectRatio} onValueChange={(value) => updateGlobalStoreParams({ aspectRatio: value as GlobalStoreParams['aspectRatio'] })}>
+              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>{GLOBALSTORE_ASPECT_RATIOS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+            </Select>
+          </Field>
+          <Field label={t('分辨率')}>
+            <Select value={apiConfig.globalstoreParams.resolution} onValueChange={(value) => updateGlobalStoreParams({ resolution: value as GlobalStoreParams['resolution'] })}>
+              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>{GLOBALSTORE_RESOLUTIONS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+            </Select>
+          </Field>
+        </>}
+
         {pid !== 'comfyui' && pCfg.model === 'custom' && (
           <Field label={t('自定义模型 ID')}>
             <Input
@@ -219,9 +235,10 @@ function SettingsPage() {
 
       {/* 全局传输设置 */}
       {pid === 'pixai' && <p className="text-sm text-muted-foreground">{t('支持 Tsubaki.3 和 Tsubaki.3 Flash，每次输出一张。人像、服装、姿势各一图，按原始图片上传；默认启用本站代理。Key 随请求发送到本站代理与 PixAI，请仅在可信部署上使用。')}</p>}
+      {pid === 'globalstore' && <p className="text-sm text-muted-foreground">{t('使用模型 seedream_5.0Pro，也可填写自定义模型 ID。提交后轮询任务，刷新会继续查询原任务而不会重复提交。参考图必须是可公开访问的 HTTPS 地址；本地上传和 data URL 会被拒绝。结果链接会过期，完成后会立即下载。默认启用本站代理。Key 随请求发送到本站代理与 GlobalStore，请仅在可信部署上使用。')}</p>}
       {pid !== 'comfyui' && (
         <Section title={t('全局请求选项')}>
-          {pid !== 'pixai' && <Field label={t('参考图传参方式')}>
+          {pid !== 'pixai' && pid !== 'globalstore' && <Field label={t('参考图传参方式')}>
             <Select
               value={apiConfig.imagePassMode}
               onValueChange={(v) => updateApiConfig({ imagePassMode: v as ImagePassMode })}
@@ -238,7 +255,7 @@ function SettingsPage() {
 
           <Field
             label={t('服务端 CORS 代理 (/api/proxy)')}
-            hint={t('默认关闭（浏览器直连）；切换到阿里云百炼 (Qwen)、火山方舟 (Doubao) 或 PixAI 时会自动开启。仅支持白名单域名（可通过服务端环境变量 PROXY_ALLOWED_ORIGINS 扩展）')}
+            hint={t('默认关闭（浏览器直连）；切换到阿里云百炼 (Qwen)、火山方舟 (Doubao)、PixAI 或 GlobalStore 时会自动开启。仅支持白名单域名（可通过服务端环境变量 PROXY_ALLOWED_ORIGINS 扩展）')}
           >
             <div className="flex h-9 items-center justify-between rounded-xl border bg-background px-3">
               <span className="text-xs text-muted-foreground">

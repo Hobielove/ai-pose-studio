@@ -22,6 +22,7 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'https://generativelanguage.googleapis.com', // Google Gemini
   'https://api.openai.com', // OpenAI
   'https://api.pixai.art', // PixAI
+  'https://saas.globalstore.ai', // GlobalStore Seedream
 ]
 
 function matchOriginRule(target: URL, rawRule: string): boolean {

@@ -1,4 +1,5 @@
 import { PIXAI_MODEL, PixAiRejectedError, PixAiTerminalError, resumePixAiTask, } from '@/services/pixai'
+import { GlobalStoreRejectedError, GlobalStoreTerminalError, globalStoreBaseUrl, resolveGlobalStoreModel, resumeGlobalStoreTask } from '@/services/globalstore'
 import { DEFAULT_API_CONFIG, mergeStoredConfig, shouldEnableProxyByDefault } from './studioConfig'
 import { migrateActiveTask, taskHistoryId, type ActiveTask } from '@/lib/generationTask'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
@@ -38,6 +39,7 @@ import type {
   ExtraReferenceImage,
   GeminiParams,
   GenerationHistoryItem,
+  GlobalStoreParams,
   GptParams,
   ImageProviderId,
   PortraitItem,
@@ -65,6 +67,7 @@ interface StudioContextValue {
   stopTracking: () => Promise<void>
   abandonTask: () => Promise<void>
   recoverPixAiTask: (taskId: string) => Promise<void>
+  recoverGlobalStoreTask: (taskId: string) => Promise<void>
   recipe: RecipeState
   apiConfig: ApiConfig
   history: GenerationHistoryItem[]
@@ -101,6 +104,7 @@ interface StudioContextValue {
   updateApiConfig: (patch: Partial<ApiConfig>) => void
   updateProviderConfig: (provider: ImageProviderId, patch: Partial<ProviderEndpointConfig>) => void
   updatePixAiParams: (patch: Partial<PixAiParams>) => void
+  updateGlobalStoreParams: (patch: Partial<GlobalStoreParams>) => void
   updateGptParams: (patch: Partial<GptParams>) => void
   updateGeminiParams: (patch: Partial<GeminiParams>) => void
   updateQwenParams: (patch: Partial<QwenParams>) => void
@@ -438,6 +442,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setApiConfig((prev) => ({ ...prev, pixaiParams: { ...prev.pixaiParams, ...patch } }))
   }
 
+  const updateGlobalStoreParams = (patch: Partial<GlobalStoreParams>) => {
+    setApiConfig((prev) => ({ ...prev, globalstoreParams: { ...prev.globalstoreParams, ...patch } }))
+  }
+
   const updateGptParams = (patch: Partial<GptParams>) => {
     setApiConfig((prev) => ({ ...prev, gptParams: { ...prev.gptParams, ...patch } }))
   }
@@ -519,11 +527,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       await saveActive({ ...record, paused: false })
       const result = record.task.provider === 'pixai'
         ? await resumePixAiTask({ task: record.task, apiKey: apiConfig.providers.pixai.apiKey, onProgress: setGenerationProgress, signal: controller.signal })
-        : await resumeComfyTask({ task: record.task, apiKey: apiConfig.providers.comfyui.apiKey, timeoutSec: apiConfig.comfyuiParams.timeoutSec, onProgress: setGenerationProgress, signal: controller.signal })
+        : record.task.provider === 'globalstore'
+          ? await resumeGlobalStoreTask({ task: record.task, apiKey: apiConfig.providers.globalstore.apiKey, onProgress: setGenerationProgress, signal: controller.signal })
+          : await resumeComfyTask({ task: record.task, apiKey: apiConfig.providers.comfyui.apiKey, timeoutSec: apiConfig.comfyuiParams.timeoutSec, onProgress: setGenerationProgress, signal: controller.signal })
       controller.signal.throwIfAborted()
       await completeGeneration(result, record, controller.signal)
     } catch (e) {
-      if (e instanceof PixAiRejectedError || e instanceof PixAiTerminalError || e instanceof ComfySubmissionRejectedError || (e instanceof ComfyTaskError && e.reason === 'failed')) { try { await saveActive(null) } catch { toast.error(t('任务记录清除失败')) } }
+      if (e instanceof PixAiRejectedError || e instanceof PixAiTerminalError || e instanceof GlobalStoreRejectedError || e instanceof GlobalStoreTerminalError || e instanceof ComfySubmissionRejectedError || (e instanceof ComfyTaskError && e.reason === 'failed')) { try { await saveActive(null) } catch { toast.error(t('任务记录清除失败')) } }
       if (!controller.signal.aborted) setGenerationError(e instanceof Error ? e.message : t('无法确认任务状态，记录已保留'))
     }
     finally { isGeneratingRef.current = false; setIsGenerating(false) }
@@ -540,6 +550,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (!window.confirm(t('放弃本地恢复记录？这不会取消服务器任务，重新生成可能再次扣除额度。'))) return
     try { await saveActive(null); setGenerationError(t('已放弃本地记录；服务器任务可能仍在执行')) }
     catch { toast.error(t('任务记录清除失败')) }
+  }
+  const recoverGlobalStoreTask = async (taskId: string) => {
+    const record = activeTaskRef.current
+    if (!record || record.task || record.provider !== 'globalstore' || isGeneratingRef.current) return
+    if (!/^[a-zA-Z0-9_-]+$/.test(taskId.trim())) { toast.error(t('任务编号格式无效')); return }
+    try {
+      const provider = apiConfig.providers.globalstore
+      const baseUrl = globalStoreBaseUrl(record.baseUrl || provider.baseUrl)
+      const model = resolveGlobalStoreModel(record.snapshot?.models.globalstore?.model ? { model: record.snapshot.models.globalstore.model, customModel: record.snapshot.models.globalstore.customModel } : provider)
+      await saveActive({ ...record, unknown: false, task: { provider: 'globalstore', taskId: taskId.trim(), baseUrl, model, submittedAt: Date.now(), useProxy: apiConfig.useProxy } })
+      await resumeGeneration()
+    } catch (error) { toast.error(error instanceof Error ? error.message : t('恢复记录保存失败')) }
   }
   const recoverPixAiTask = async (taskId: string) => {
     const record = activeTaskRef.current
@@ -561,7 +583,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     window.addEventListener('online', resume)
     document.addEventListener('visibilitychange', resume)
     return () => { window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume) }
-  }, [idbHydrated, apiConfig.providers.comfyui.apiKey, apiConfig.providers.pixai.apiKey])
+  }, [idbHydrated, apiConfig.providers.comfyui.apiKey, apiConfig.providers.pixai.apiKey, apiConfig.providers.globalstore.apiKey])
   useEffect(() => () => trackingRef.current?.abort(), [])
   const startGeneration = async (overridePrompt?: string) => {
     if (!idbHydrated || isGeneratingRef.current) return
@@ -580,13 +602,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     try {
       record.snapshot = await snapshotGeneration(recipeSnapshot, configSnapshot, finalPrompt)
       controller.signal.throwIfAborted()
-      if (['comfyui', 'pixai'].includes(configSnapshot.activeProvider)) await idbWrite(TASK_KEY, null)
+      if (['comfyui', 'pixai', 'globalstore'].includes(configSnapshot.activeProvider)) await idbWrite(TASK_KEY, null)
       const result = await generateCharacterImage({ recipe: recipeSnapshot, prompt: finalPrompt, config: configSnapshot, onProgress: setGenerationProgress, signal: controller.signal,
         onSubmitting: async (prepared) => {
           controller.signal.throwIfAborted()
           if (record.snapshot && prepared) {
-            if ('provider' in prepared) record.snapshot.submittedPixAiPayload = prepared.payload
-            else record.snapshot.submittedWorkflowJson = JSON.stringify(prepared.workflow)
+            if ('provider' in prepared && prepared.provider === 'pixai') record.snapshot.submittedPixAiPayload = prepared.payload
+            else if ('provider' in prepared && prepared.provider === 'globalstore') record.snapshot.submittedGlobalStorePayload = prepared.payload
+            else if ('workflow' in prepared) record.snapshot.submittedWorkflowJson = JSON.stringify(prepared.workflow)
           }
           await saveActive({ ...record, unknown: true })
           controller.signal.throwIfAborted()
@@ -602,7 +625,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       await completeGeneration(result, record, controller.signal)
     } catch (e) {
       if (controller.signal.aborted) return
-      if (e instanceof PixAiRejectedError || e instanceof PixAiTerminalError || e instanceof ComfySubmissionRejectedError || (e instanceof ComfyTaskError && e.reason === 'failed')) {
+      if (e instanceof PixAiRejectedError || e instanceof PixAiTerminalError || e instanceof GlobalStoreRejectedError || e instanceof GlobalStoreTerminalError || e instanceof ComfySubmissionRejectedError || (e instanceof ComfyTaskError && e.reason === 'failed')) {
         try { await saveActive(null) } catch { toast.error(t('任务失败记录未能清除，请放弃记录后重试')) }
       }
       const msg = e instanceof Error ? e.message : t('调用失败')
@@ -616,7 +639,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       value={{
         comfyConnection, checkComfyConnection, setComfyConnectionVisible,
         hydrated: idbHydrated,
-        activeTask, resumeGeneration, stopTracking, abandonTask, recoverPixAiTask,
+        activeTask, resumeGeneration, stopTracking, abandonTask, recoverPixAiTask, recoverGlobalStoreTask,
         recipe,
         apiConfig,
         history,
@@ -652,6 +675,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         updateApiConfig,
         updateProviderConfig,
         updatePixAiParams,
+        updateGlobalStoreParams,
         updateGptParams,
         updateGeminiParams,
         updateQwenParams,

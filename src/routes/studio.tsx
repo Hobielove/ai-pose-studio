@@ -1,4 +1,5 @@
 import { PIXAI_FLASH_MODEL } from '@/services/pixai'
+import { GLOBALSTORE_ASPECT_RATIOS, GLOBALSTORE_RESOLUTIONS } from '@/services/globalstore'
 import { ReferenceComparisonDialog } from '@/components/common/ReferenceComparisonDialog'
 import { ImageViewer } from '@/components/common/ImageViewer'
 import { useQueryClient } from '@tanstack/react-query'
@@ -68,6 +69,7 @@ import type {
   DoubaoParams,
   GeminiParams,
   GenerationHistoryItem,
+  GlobalStoreParams,
   GptParams,
   ImagePassMode,
   ImageProviderId,
@@ -81,11 +83,11 @@ export const Route = createFileRoute('/studio')({
   component: StudioPage,
 })
 
-const PROVIDER_LIST: ImageProviderId[] = ['gemini', 'gpt', 'qwen', 'doubao', 'pixai', 'comfyui']
+const PROVIDER_LIST: ImageProviderId[] = ['gemini', 'gpt', 'qwen', 'doubao', 'globalstore', 'pixai', 'comfyui']
 
 function StudioPage() {
   const {
-    hydrated, activeTask, resumeGeneration, stopTracking, abandonTask, recoverPixAiTask,
+    hydrated, activeTask, resumeGeneration, stopTracking, abandonTask, recoverPixAiTask, recoverGlobalStoreTask,
     recipe,
     apiConfig,
     history,
@@ -107,6 +109,7 @@ function StudioPage() {
     updateApiConfig,
     updateProviderConfig,
     updatePixAiParams,
+    updateGlobalStoreParams,
     updateGptParams,
     updateGeminiParams,
     updateQwenParams,
@@ -734,6 +737,7 @@ function StudioPage() {
               )}
 
               {activeProvider === 'pixai' && <p className="text-xs text-muted-foreground">{t('PixAI 需要人像、服装、姿势各一张，按此顺序上传，不发送拼图。')}{extraImages.length > 0 ? t('请先移除上方附加图后生成。') : t('附加图已禁用，请使用各槽位的上传按钮。')}</p>}
+              {activeProvider === 'globalstore' && <p className="text-xs text-muted-foreground">{t('GlobalStore 只发送可公开访问的 HTTPS 参考图。图库图片会转成公网地址；本地上传、data URL 和拼图不会提交。')}</p>}
               {/* 显式虚线上传/拖拽/粘贴提示区 */}
               {activeProvider !== 'pixai' && <>
               <div
@@ -963,6 +967,21 @@ function StudioPage() {
                 )}
               </>
             )}
+
+            {activeProvider === 'globalstore' && <>
+              <Field label={t('输出比例')}>
+                <Select value={apiConfig.globalstoreParams.aspectRatio} onValueChange={(value) => updateGlobalStoreParams({ aspectRatio: value as GlobalStoreParams['aspectRatio'] })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>{GLOBALSTORE_ASPECT_RATIOS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+              <Field label={t('分辨率')}>
+                <Select value={apiConfig.globalstoreParams.resolution} onValueChange={(value) => updateGlobalStoreParams({ resolution: value as GlobalStoreParams['resolution'] })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>{GLOBALSTORE_RESOLUTIONS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+            </>}
 
             {activeProvider === 'pixai' && <>
               <Field label={t('输出比例')}>
@@ -1411,7 +1430,7 @@ function StudioPage() {
                   </>
                 )}
 
-                {activeProvider !== 'comfyui' && activeProvider !== 'pixai' && (
+                {activeProvider !== 'comfyui' && activeProvider !== 'pixai' && activeProvider !== 'globalstore' && (
                   <>
                     <Field label={t('图片传参方式')}>
                       <Select
@@ -1569,10 +1588,14 @@ function StudioPage() {
             </div>
           </Section>
           {activeTask && <Section title={t('待确认任务')} className="@lg/section:grid-cols-1">
-            <p className="break-all text-xs">{activeTask.task ? t('任务 {id}：刷新后查询原任务，不重复提交。', { id: activeTask.task.provider === 'pixai' ? activeTask.task.taskId : activeTask.task.promptId }) : t('提交结果未知或提交前被中断，请核对后端队列；不会自动重试提交。')}</p>
+            <p className="break-all text-xs">{activeTask.task ? t('任务 {id}：刷新后查询原任务，不重复提交。', { id: activeTask.task.provider === 'pixai' || activeTask.task.provider === 'globalstore' ? activeTask.task.taskId : activeTask.task.promptId }) : t('提交结果未知或提交前被中断，请核对后端队列；不会自动重试提交。')}</p>
             {!activeTask.task && activeTask.provider === 'pixai' && <div className="flex flex-wrap gap-2">
               <Input aria-label={t('PixAI 任务编号')} placeholder={t('已确认的 PixAI 任务编号')} value={recoveryTaskId} onChange={(e) => setRecoveryTaskId(e.target.value)} />
               <Button disabled={isGenerating || !recoveryTaskId.trim()} onClick={() => void recoverPixAiTask(recoveryTaskId)}>{t('按编号恢复（只查询）')}</Button>
+            </div>}
+            {!activeTask.task && activeTask.provider === 'globalstore' && <div className="flex flex-wrap gap-2">
+              <Input aria-label={t('GlobalStore 任务编号')} placeholder={t('已确认的 GlobalStore 任务编号')} value={recoveryTaskId} onChange={(e) => setRecoveryTaskId(e.target.value)} />
+              <Button disabled={isGenerating || !recoveryTaskId.trim()} onClick={() => void recoverGlobalStoreTask(recoveryTaskId)}>{t('按编号恢复（只查询）')}</Button>
             </div>}
             <div className="flex flex-wrap gap-2">
               <Button disabled={isGenerating || !activeTask.task} onClick={() => void resumeGeneration()}>{t('恢复跟踪')}</Button>
