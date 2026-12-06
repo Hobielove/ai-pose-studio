@@ -62,6 +62,14 @@ import {
 import { poseImagePath, poseThumbPath, referenceImageUrl, uploadedReferences } from '@/lib/recipeImages'
 import { useStudio } from '@/store/studioStore'
 import { getGptInputFidelity } from '@/lib/gptImageCapabilities'
+import {
+  GPT_ASPECT_RATIOS,
+  gptAspectFromSize,
+  gptResolutionFromSize,
+  gptResolutionOptionLabel,
+  gptSizeForAspect,
+  gptSizeForResolution,
+} from '@/lib/gptImageSize'
 import type { RandomScope, ReferenceSlot } from '@/lib/randomRecipe'
 import { selectCostumeView } from '@/lib/costumeSources'
 import type {
@@ -1002,10 +1010,84 @@ function StudioPage() {
                   <SelectContent>{(providerCfg.model === PIXAI_FLASH_MODEL ? ['default'] : ['default', 'pro', 'ultra']).map((value) => <SelectItem key={value} value={value}>{value === 'default' ? t('模型默认') : value}</SelectItem>)}</SelectContent>
                 </Select>
               </Field>
-              {showAdvanced && <>
-                {providerCfg.model !== PIXAI_FLASH_MODEL ? <Field label={t('负向提示词')}><Textarea value={apiConfig.pixaiParams.negativePrompt} onChange={(e) => updatePixAiParams({ negativePrompt: e.target.value })} /></Field> : <p className="text-xs text-muted-foreground">{t('Flash 不使用负向提示词。')}</p>}
-                <Field label={t('Seed（留空为随机）')}><Input type="number" step="1" value={apiConfig.pixaiParams.seed ?? ''} onChange={(e) => updatePixAiParams({ seed: e.target.value === '' ? undefined : Number(e.target.value) })} /></Field>
-              </>}
+            </>}
+
+            {activeProvider === 'gemini' && <>
+              <Field label={t('输出比例')}>
+                <Select value={apiConfig.geminiParams.aspectRatio} onValueChange={(value) => updateGeminiParams({ aspectRatio: value as GeminiParams['aspectRatio'] })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="3:4">3:4</SelectItem>
+                    <SelectItem value="9:16">9:16</SelectItem>
+                    <SelectItem value="1:1">1:1</SelectItem>
+                    <SelectItem value="4:3">4:3</SelectItem>
+                    <SelectItem value="16:9">16:9</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label={t('分辨率')}>
+                <Select value={apiConfig.geminiParams.imageSize} onValueChange={(value) => updateGeminiParams({ imageSize: value as GeminiParams['imageSize'] })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1K">1K</SelectItem>
+                    <SelectItem value="2K">2K</SelectItem>
+                    <SelectItem value="4K">4K</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </>}
+
+            {activeProvider === 'gpt' && <>
+              <Field label={t('输出比例')}>
+                <Select key={`gpt-aspect-${apiConfig.gptParams.size}`} value={gptAspectFromSize(apiConfig.gptParams.size)} onValueChange={(value) => updateGptParams({ size: gptSizeForAspect(value) })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>{GPT_ASPECT_RATIOS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+              <Field label={t('分辨率')}>
+                <Select key={`gpt-resolution-${apiConfig.gptParams.size}`} value={gptResolutionFromSize(apiConfig.gptParams.size)} onValueChange={(value) => updateGptParams({ size: gptSizeForResolution(apiConfig.gptParams.size, value) })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1K">{gptResolutionOptionLabel(apiConfig.gptParams.size)}</SelectItem>
+                    <SelectItem value="auto">auto</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </>}
+
+            {activeProvider === 'qwen' && (
+              <Field label={t('输出尺寸')}>
+                <Select value={apiConfig.qwenParams.size} onValueChange={(value) => updateQwenParams({ size: value as QwenParams['size'] })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1024*1536">1024*1536</SelectItem>
+                    <SelectItem value="928*1664">928*1664</SelectItem>
+                    <SelectItem value="1328*1328">1328*1328</SelectItem>
+                    <SelectItem value="1664*928">1664*928</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+
+            {activeProvider === 'doubao' && (
+              <Field label={t('输出尺寸')}>
+                <Select value={apiConfig.doubaoParams.size} onValueChange={(value) => updateDoubaoParams({ size: value as DoubaoParams['size'] })}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1728x2304">1728x2304</SelectItem>
+                    <SelectItem value="2K">2K</SelectItem>
+                    <SelectItem value="4K">4K</SelectItem>
+                    <SelectItem value="1440x2560">1440x2560</SelectItem>
+                    <SelectItem value="2048x2048">2048x2048</SelectItem>
+                    <SelectItem value="2560x1440">2560x1440</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+
+            {activeProvider === 'pixai' && showAdvanced && <>
+              {providerCfg.model !== PIXAI_FLASH_MODEL ? <Field label={t('负向提示词')}><Textarea value={apiConfig.pixaiParams.negativePrompt} onChange={(e) => updatePixAiParams({ negativePrompt: e.target.value })} /></Field> : <p className="text-xs text-muted-foreground">{t('Flash 不使用负向提示词。')}</p>}
+              <Field label={t('Seed（留空为随机）')}><Input type="number" step="1" value={apiConfig.pixaiParams.seed ?? ''} onChange={(e) => updatePixAiParams({ seed: e.target.value === '' ? undefined : Number(e.target.value) })} /></Field>
             </>}
 
             <Field label={t('画风预设')}>
@@ -1135,42 +1217,6 @@ function StudioPage() {
                         </SelectContent>
                       </Select>
                     </Field>
-                    <Field label={t('宽高比 (aspectRatio)')}>
-                      <Select
-                        value={apiConfig.geminiParams.aspectRatio}
-                        onValueChange={(v) =>
-                          updateGeminiParams({ aspectRatio: v as GeminiParams['aspectRatio'] })
-                        }
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="3:4">3:4</SelectItem>
-                          <SelectItem value="9:16">9:16</SelectItem>
-                          <SelectItem value="1:1">1:1</SelectItem>
-                          <SelectItem value="4:3">4:3</SelectItem>
-                          <SelectItem value="16:9">16:9</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field label={t('分辨率 (imageSize)')}>
-                      <Select
-                        value={apiConfig.geminiParams.imageSize}
-                        onValueChange={(v) =>
-                          updateGeminiParams({ imageSize: v as GeminiParams['imageSize'] })
-                        }
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="1K">1K</SelectItem>
-                          <SelectItem value="2K">2K</SelectItem>
-                          <SelectItem value="4K">4K</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
                   </>
                 )}
 
@@ -1191,22 +1237,6 @@ function StudioPage() {
                           <SelectItem value="responses">/v1/responses</SelectItem>
                           <SelectItem value="chat">/v1/chat/completions</SelectItem>
                           <SelectItem value="images_edits">/v1/images/edits (Multipart)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field label={t('输出尺寸 (size)')}>
-                      <Select
-                        value={apiConfig.gptParams.size}
-                        onValueChange={(v) => updateGptParams({ size: v as GptParams['size'] })}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="1024x1536">1024x1536</SelectItem>
-                          <SelectItem value="1024x1024">1024x1024</SelectItem>
-                          <SelectItem value="1536x1024">1536x1024</SelectItem>
-                          <SelectItem value="auto">auto</SelectItem>
                         </SelectContent>
                       </Select>
                     </Field>
@@ -1284,22 +1314,6 @@ function StudioPage() {
 
                 {activeProvider === 'qwen' && (
                   <>
-                    <Field label={t('输出尺寸 (size)')}>
-                      <Select
-                        value={apiConfig.qwenParams.size}
-                        onValueChange={(v) => updateQwenParams({ size: v as QwenParams['size'] })}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="1024*1536">1024*1536</SelectItem>
-                          <SelectItem value="928*1664">928*1664</SelectItem>
-                          <SelectItem value="1328*1328">1328*1328</SelectItem>
-                          <SelectItem value="1664*928">1664*928</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
                     <Field label={t('提示词扩写 (prompt_extend)')}>
                       <div className="flex h-9 items-center justify-between rounded-xl border bg-background px-3">
                         <span className="text-xs text-muted-foreground">
@@ -1324,26 +1338,6 @@ function StudioPage() {
 
                 {activeProvider === 'doubao' && (
                   <>
-                    <Field label={t('输出尺寸 (size)')}>
-                      <Select
-                        value={apiConfig.doubaoParams.size}
-                        onValueChange={(v) =>
-                          updateDoubaoParams({ size: v as DoubaoParams['size'] })
-                        }
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="1728x2304">1728x2304</SelectItem>
-                          <SelectItem value="2K">2K</SelectItem>
-                          <SelectItem value="4K">4K</SelectItem>
-                          <SelectItem value="1440x2560">1440x2560</SelectItem>
-                          <SelectItem value="2048x2048">2048x2048</SelectItem>
-                          <SelectItem value="2560x1440">2560x1440</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
                     <Field label={t('组图模式 (sequential)')}>
                       <Select
                         value={apiConfig.doubaoParams.sequentialImageGeneration}
