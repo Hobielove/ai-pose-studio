@@ -131,12 +131,12 @@ export interface GptParams {
 
 export interface GeminiParams {
   endpointMode: 'native' | 'openai_chat'
-  aspectRatio: '3:4' | '1:1' | '4:3' | '9:16' | '16:9'
-  imageSize: '1K' | '2K' | '4K'
+  aspectRatio: string
+  imageSize: string
 }
 
 export interface QwenParams {
-  size: '1024*1536' | '1328*1328' | '928*1664' | '1664*928'
+  size: string
   promptExtend: boolean
   watermark: boolean
   negativePrompt: string
@@ -144,7 +144,7 @@ export interface QwenParams {
 }
 
 export interface DoubaoParams {
-  size: '2K' | '4K' | '1K' | '1728x2304' | '2048x2048' | '1440x2560' | '2560x1440'
+  size: string
   sequentialImageGeneration: 'disabled' | 'auto'
   watermark: boolean
   responseFormat: 'b64_json' | 'url'

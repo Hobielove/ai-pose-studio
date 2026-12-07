@@ -1,5 +1,8 @@
 import type { ApiConfig, ImageProviderId } from '@/types/gallery'
+import { coerceDoubaoImageSize } from '@/lib/doubaoImageSize'
+import { coerceGeminiAspect, coerceGeminiImageSize } from '@/lib/geminiImageSize'
 import { coerceGptImageSize } from '@/lib/gptImageSize'
+import { coerceQwenImageSize } from '@/lib/qwenImageSize'
 import { PROVIDER_META, DEFAULT_COMFY_PRESET, COMFYUI_WORKFLOW_TEMPLATES } from '@/services/aiGenerator'
 import { DEFAULT_PIXAI_PARAMS, PIXAI_MODEL, PIXAI_MODELS } from '@/services/pixai'
 import { DEFAULT_GLOBALSTORE_PARAMS, GLOBALSTORE_MODEL, isGlobalStoreAspectRatio, isGlobalStoreResolution } from '@/services/globalstore'
@@ -124,7 +127,14 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
   )
   const activeProvider = obj.activeProvider ?? DEFAULT_API_CONFIG.activeProvider
   const storedGpt = { ...DEFAULT_API_CONFIG.providers.gpt, ...obj.providers?.gpt }
-  const storedGptModel = (storedGpt.model === 'custom' ? storedGpt.customModel : storedGpt.model) || ''
+  const storedGemini = { ...DEFAULT_API_CONFIG.providers.gemini, ...obj.providers?.gemini }
+  const storedQwen = { ...DEFAULT_API_CONFIG.providers.qwen, ...obj.providers?.qwen }
+  const storedDoubao = { ...DEFAULT_API_CONFIG.providers.doubao, ...obj.providers?.doubao }
+  const modelId = (provider: { model: string; customModel: string }) => (provider.model === 'custom' ? provider.customModel : provider.model) || ''
+  const storedGptModel = modelId(storedGpt)
+  const storedGeminiModel = modelId(storedGemini)
+  const storedQwenModel = modelId(storedQwen)
+  const storedDoubaoModel = modelId(storedDoubao)
   // v3 起服务端 CORS 代理默认关闭，仅在切换到 Qwen / Doubao 时自动关联开启
   const useProxy =
     storedVer < 3
@@ -136,10 +146,10 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
     activeProvider,
     useProxy,
     providers: {
-      gemini: { ...DEFAULT_API_CONFIG.providers.gemini, ...obj.providers?.gemini },
+      gemini: storedGemini,
       gpt: storedGpt,
-      qwen: { ...DEFAULT_API_CONFIG.providers.qwen, ...obj.providers?.qwen },
-      doubao: { ...DEFAULT_API_CONFIG.providers.doubao, ...obj.providers?.doubao },
+      qwen: storedQwen,
+      doubao: storedDoubao,
       pixai: { ...DEFAULT_API_CONFIG.providers.pixai, ...obj.providers?.pixai, model: PIXAI_MODELS.some((entry) => entry.value === obj.providers?.pixai?.model) ? obj.providers!.pixai.model : PIXAI_MODEL, customModel: '' },
       globalstore: {
         ...DEFAULT_API_CONFIG.providers.globalstore,
@@ -150,9 +160,14 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
       comfyui: comfy.provider,
     },
     gptParams: { ...DEFAULT_API_CONFIG.gptParams, ...obj.gptParams, size: coerceGptImageSize(storedGptModel, obj.gptParams?.size ?? DEFAULT_API_CONFIG.gptParams.size) },
-    geminiParams: { ...DEFAULT_API_CONFIG.geminiParams, ...obj.geminiParams },
-    qwenParams: { ...DEFAULT_API_CONFIG.qwenParams, ...obj.qwenParams },
-    doubaoParams: { ...DEFAULT_API_CONFIG.doubaoParams, ...obj.doubaoParams },
+    geminiParams: {
+      ...DEFAULT_API_CONFIG.geminiParams,
+      ...obj.geminiParams,
+      aspectRatio: coerceGeminiAspect(storedGeminiModel, obj.geminiParams?.aspectRatio ?? DEFAULT_API_CONFIG.geminiParams.aspectRatio),
+      imageSize: coerceGeminiImageSize(storedGeminiModel, obj.geminiParams?.imageSize ?? DEFAULT_API_CONFIG.geminiParams.imageSize),
+    },
+    qwenParams: { ...DEFAULT_API_CONFIG.qwenParams, ...obj.qwenParams, size: coerceQwenImageSize(storedQwenModel, obj.qwenParams?.size ?? DEFAULT_API_CONFIG.qwenParams.size) },
+    doubaoParams: { ...DEFAULT_API_CONFIG.doubaoParams, ...obj.doubaoParams, size: coerceDoubaoImageSize(storedDoubaoModel, obj.doubaoParams?.size ?? DEFAULT_API_CONFIG.doubaoParams.size) },
     pixaiParams: { ...DEFAULT_PIXAI_PARAMS, ...obj.pixaiParams, mode: obj.providers?.pixai?.model !== '2050048243034896798' && ['default', 'pro', 'ultra'].includes(obj.pixaiParams?.mode || '') ? obj.pixaiParams!.mode : 'default' },
     globalstoreParams: {
       aspectRatio: isGlobalStoreAspectRatio(obj.globalstoreParams?.aspectRatio) ? obj.globalstoreParams.aspectRatio : DEFAULT_GLOBALSTORE_PARAMS.aspectRatio,
