@@ -1,14 +1,17 @@
 import type { ApiConfig, GlobalStoreParams, ProviderEndpointConfig, RecipeState } from '@/types/gallery'
+import { GLOBALSTORE_BASE_URL, globalStoreBaseUrl, globalStoreTaskEndpoint } from '@/lib/globalstoreUrl'
 import { poseImagePath } from '@/lib/recipeImages'
 import { toPublicHttpsUrl } from '@/lib/publicUrl'
+import { t } from '@/i18n'
 import type { GenerationProgress } from './aiGenerator'
 
+export { GLOBALSTORE_BASE_URL, globalStoreBaseUrl, globalStoreTaskEndpoint }
 export const GLOBALSTORE_MODEL = 'seedream_5.0Pro'
-export const GLOBALSTORE_BASE_URL = 'https://saas.globalstore.ai/kyyReactApiServer'
 export const GLOBALSTORE_ORIGIN = 'https://saas.globalstore.ai'
-const TASKS_PATH = '/v2/model-center/tasks'
 const POLL_INTERVAL_MS = 6000
 const POLL_DEADLINE_MS = 600000
+const RESULT_DOWNLOAD_PATH = '/api/globalstore/result'
+const DOWNLOAD_ATTEMPTS = 3
 
 export const GLOBALSTORE_ASPECT_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '3:2', '2:3', '21:9'] as const
 export const GLOBALSTORE_RESOLUTIONS = ['1K', '2K'] as const
@@ -43,32 +46,6 @@ class GlobalStoreHttpError extends Error {
     this.status = status
     this.retryAfter = retryAfter
   }
-}
-
-/** Normalize a configurable base. The documented root already contains `/kyyReactApiServer`; the tasks path is appended. */
-export function globalStoreBaseUrl(value: string): string {
-  const raw = (value.trim() || GLOBALSTORE_BASE_URL).replace(/\/+$/, '')
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new Error('[GlobalStore] Base URL 无效，请填写 HTTPS 地址')
-  }
-  if (url.protocol !== 'https:' || url.username || url.password) {
-    throw new Error('[GlobalStore] Base URL 必须是不含账号密码的 HTTPS 地址')
-  }
-  const path = url.pathname.replace(/\/+$/, '')
-  const marker = path.indexOf(TASKS_PATH)
-  url.pathname = marker >= 0 ? (path.slice(0, marker) || '/') : (path || '/')
-  url.search = ''
-  url.hash = ''
-  return url.toString().replace(/\/+$/, '')
-}
-
-export function globalStoreTaskEndpoint(base: string, taskId?: string): string {
-  const root = globalStoreBaseUrl(base)
-  const path = taskId ? `${TASKS_PATH}/${encodeURIComponent(taskId)}` : TASKS_PATH
-  return `${root}${path}`
 }
 
 export function resolveGlobalStoreModel(provider: Pick<ProviderEndpointConfig, 'model' | 'customModel'>): string {
@@ -186,6 +163,12 @@ const delay = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
   signal?.addEventListener('abort', abort, { once: true })
 })
 
+class GlobalStoreDownloadKeptError extends Error {}
+
+function downloadInterrupted(taskId: string) {
+  return new GlobalStoreDownloadKeptError(t('[GlobalStore] 结果下载中断；任务 {id} 已保留，可恢复重试。结果链接会过期，请尽快恢复。', { id: taskId }))
+}
+
 function resultUrl(data: Record<string, unknown>): string | null {
   const candidate = typeof data.result_url === 'string' && data.result_url
     ? data.result_url
@@ -234,15 +217,7 @@ export async function resumeGlobalStoreTask(params: {
       onProgress?.({ stage: 'download', message: 'GlobalStore 生成完成，正在下载并保存图片…' })
       const url = resultUrl(data)
       if (!url) throw new Error(`[GlobalStore] 任务 ${task.taskId} 已完成但没有可下载的 HTTPS 结果地址，任务已保留`)
-      let response: Response
-      try {
-        response = await fetch(url, { signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(60000)]) })
-      } catch {
-        signal?.throwIfAborted()
-        throw new Error(`[GlobalStore] 结果下载中断；任务 ${task.taskId} 已保留，可恢复重试。结果链接会过期，请尽快恢复。`)
-      }
-      if (!response.ok) throw new Error(`[GlobalStore] 图片下载失败 HTTP ${response.status}；任务 ${task.taskId} 已保留，可恢复重试`)
-      const imageUrl = await blobToDataUrl(await response.blob())
+      const imageUrl = await downloadCompletedImage(task, apiKey, url, signal)
       return { imageUrl, modelUsed: task.model, providerUsed: 'globalstore' as const }
     }
     if (status !== 'queued' && status !== 'processing') {
@@ -256,6 +231,48 @@ export async function resumeGlobalStoreTask(params: {
     await delay(POLL_INTERVAL_MS, signal)
   }
   throw new Error(`[GlobalStore] 查询超时；任务 ${task.taskId} 已保留，可稍后恢复`)
+}
+
+const retryableDownloadStatus = (status: number) => status === 408 || status === 429 || status >= 500
+
+/** Same-origin download avoids CDN CORS. A missing route falls back to a direct fetch. */
+async function downloadCompletedImage(task: GlobalStoreTaskHandle, apiKey: string, resultHttpsUrl: string, signal?: AbortSignal) {
+  let lastError: unknown
+  for (let attempt = 0; attempt < DOWNLOAD_ATTEMPTS; attempt++) {
+    signal?.throwIfAborted()
+    try {
+      const sameOrigin = task.useProxy
+        ? await fetch(`${RESULT_DOWNLOAD_PATH}?${new URLSearchParams({ taskId: task.taskId, base: task.baseUrl })}`, {
+            headers: { Authorization: `Bearer ${apiKey.trim()}` },
+            cache: 'no-store',
+            signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(90000)]),
+          })
+        : null
+      const htmlFallback = sameOrigin?.ok && (sameOrigin.headers.get('content-type') || '').includes('text/html')
+      if (htmlFallback) await sameOrigin?.body?.cancel()
+      const response = !sameOrigin || htmlFallback
+        ? await fetch(resultHttpsUrl, {
+            cache: 'no-store',
+            signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(90000)]),
+          })
+        : sameOrigin
+      if (!response.ok) {
+        await response.body?.cancel()
+        if (retryableDownloadStatus(response.status) && attempt < DOWNLOAD_ATTEMPTS - 1) {
+          lastError = new Error(`HTTP ${response.status}`)
+          continue
+        }
+        throw new GlobalStoreDownloadKeptError(t('[GlobalStore] 图片下载失败 HTTP {status}；任务 {id} 已保留，可恢复重试', { status: response.status, id: task.taskId }))
+      }
+      return await blobToDataUrl(await response.blob())
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof GlobalStoreDownloadKeptError) throw error
+      lastError = error
+    }
+  }
+  if (lastError instanceof GlobalStoreDownloadKeptError) throw lastError
+  throw downloadInterrupted(task.taskId)
 }
 
 export async function generateWithGlobalStore(params: {

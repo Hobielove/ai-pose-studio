@@ -1,3 +1,4 @@
+import { handleGlobalStoreResult } from './functions/api/globalstore-result'
 import { handleProxy, type ProxyEnv } from './functions/api/proxy'
 
 export interface Env extends ProxyEnv {
@@ -19,6 +20,10 @@ export default {
         status: 405,
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
       })
+    }
+
+    if (url.pathname === '/api/globalstore/result') {
+      return handleGlobalStoreResult({ request, env })
     }
 
     // Fallback to static assets binding

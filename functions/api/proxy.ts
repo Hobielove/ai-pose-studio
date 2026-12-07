@@ -50,7 +50,7 @@ function matchOriginRule(target: URL, rawRule: string): boolean {
   }
 }
 
-function isOriginAllowed(target: URL, envRaw?: string): boolean {
+export function isOriginAllowed(target: URL, envRaw?: string): boolean {
   const extraRules =
     envRaw && typeof envRaw === 'string'
       ? envRaw

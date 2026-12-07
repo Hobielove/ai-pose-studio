@@ -16,6 +16,7 @@ import {
   resolveGlobalStoreModel,
   resumeGlobalStoreTask,
 } from '../src/services/globalstore'
+import { handleGlobalStoreResult } from '../functions/api/globalstore-result'
 import { handleProxy } from '../functions/api/proxy'
 import type { ApiConfig, RecipeState } from '../src/types/gallery'
 
@@ -120,19 +121,23 @@ test('failed persistence after create reports the task id and does not poll', as
   assert.equal(calls, 1)
 })
 
-test('resume only queries the original task and downloads result_url without the API key', async () => {
-  const calls: string[] = []
+test('resume queries the original task and downloads through the same-origin result route', async () => {
+  const calls: { url: string; authorization: string | null }[] = []
   globalThis.fetch = (async (url, init) => {
-    calls.push(String(url))
     const headers = new Headers(init?.headers)
+    calls.push({ url: String(url), authorization: headers.get('authorization') })
     if (calls.length === 1) {
       assert.equal(init?.method, undefined)
       assert.equal(headers.get('x-target-url'), 'https://saas.globalstore.ai/kyyReactApiServer/v2/model-center/tasks/task-1')
       assert.equal(headers.get('authorization'), 'Bearer key')
       return json({ status: 'completed', image_url: '', result_url: 'https://cdn.example.com/out.png' })
     }
-    assert.equal(headers.has('authorization'), false)
-    assert.equal(String(url), 'https://cdn.example.com/out.png')
+    const download = new URL(String(url), 'http://local')
+    assert.equal(download.pathname, '/api/globalstore/result')
+    assert.equal(download.searchParams.get('taskId'), 'task-1')
+    assert.equal(download.searchParams.get('base'), GLOBALSTORE_BASE_URL)
+    assert.equal(headers.get('authorization'), 'Bearer key')
+    assert.equal(download.searchParams.has('result_url'), false)
     return new Response(png, { headers: { 'content-type': 'image/png' } })
   }) as typeof fetch
   const result = await resumeGlobalStoreTask({ task, apiKey: 'key' })
@@ -140,6 +145,7 @@ test('resume only queries the original task and downloads result_url without the
   assert.equal(result.modelUsed, GLOBALSTORE_MODEL)
   assert.match(result.imageUrl, /^data:image\/png;base64,/)
   assert.equal(calls.length, 2)
+  assert.equal(calls.some((call) => call.url.includes('cdn.example.com')), false)
 })
 
 test('failed status is terminal and a download error keeps the task id', async () => {
@@ -151,8 +157,70 @@ test('failed status is terminal and a download error keeps the task id', async (
     if (count === 1) return json({ status: 'completed', image_url: 'https://cdn.example.com/out.png' })
     return new Response('', { status: 503 })
   }) as typeof fetch
-  await assert.rejects(resumeGlobalStoreTask({ task, apiKey: 'key' }), /task-1/)
-  assert.equal(count, 2)
+  await assert.rejects(resumeGlobalStoreTask({ task, apiKey: 'key' }), (error: unknown) => {
+    assert.equal(error instanceof GlobalStoreTerminalError, false)
+    assert.match(error instanceof Error ? error.message : '', /task-1/)
+    return true
+  })
+  assert.equal(count, 4)
+})
+
+test('a completed task is recovered when the result route succeeds after one interruption', async () => {
+  let count = 0
+  globalThis.fetch = (async () => {
+    count++
+    if (count === 1) return json({ status: 'completed', result_url: 'https://cdn.example.com/out.png' })
+    if (count === 2) throw new TypeError('Failed to fetch')
+    return new Response(png, { headers: { 'content-type': 'image/png' } })
+  }) as typeof fetch
+  const result = await resumeGlobalStoreTask({ task, apiKey: 'key' })
+  assert.match(result.imageUrl, /^data:image\/png;base64,/)
+  assert.equal(count, 3)
+})
+
+test('same-origin result route re-queries the task and downloads without sending the key to the CDN', async () => {
+  const seen: { url: string; authorization: string | null }[] = []
+  globalThis.fetch = (async (url, init) => {
+    const headers = new Headers(init?.headers)
+    seen.push({ url: String(url), authorization: headers.get('authorization') })
+    if (String(url).includes('/tasks/')) return json({ status: 'completed', result_url: 'https://cdn.example.com/redirect' })
+    if (String(url) === 'https://cdn.example.com/redirect') {
+      return new Response(null, { status: 302, headers: { location: 'https://cdn.example.com/out.png' } })
+    }
+    return new Response(png, { headers: { 'content-type': 'application/octet-stream' } })
+  }) as typeof fetch
+  const response = await handleGlobalStoreResult({
+    request: new Request(`http://local/api/globalstore/result?taskId=mcp_78388d4121af448ba03a08f64e5e318b&base=${encodeURIComponent(GLOBALSTORE_BASE_URL)}&result_url=https://evil.example/steal.png`, {
+      headers: { authorization: 'Bearer secret-key' },
+    }),
+  })
+  assert.equal(response.status, 400)
+  assert.equal(seen.length, 0)
+
+  const ok = await handleGlobalStoreResult({
+    request: new Request(`http://local/api/globalstore/result?taskId=mcp_78388d4121af448ba03a08f64e5e318b&base=${encodeURIComponent(GLOBALSTORE_BASE_URL)}`, {
+      headers: { authorization: 'Bearer secret-key' },
+    }),
+  })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers.get('content-type'), 'image/png')
+  assert.equal(seen[0].url, `https://saas.globalstore.ai/kyyReactApiServer/v2/model-center/tasks/mcp_78388d4121af448ba03a08f64e5e318b`)
+  assert.equal(seen[0].authorization, 'Bearer secret-key')
+  assert.equal(seen[1].authorization, null)
+  assert.equal(seen[2].url, 'https://cdn.example.com/out.png')
+  assert.equal(seen[2].authorization, null)
+
+  globalThis.fetch = (async () => json({ status: 'failed', error: 'blocked by policy' })) as typeof fetch
+  const failed = await handleGlobalStoreResult({
+    request: new Request('http://local/api/globalstore/result?taskId=task-1', { headers: { authorization: 'Bearer secret-key' } }),
+  })
+  assert.equal(failed.status, 409)
+  assert.match(await failed.text(), /blocked by policy/)
+
+  const denied = await handleGlobalStoreResult({
+    request: new Request('http://local/api/globalstore/result?taskId=task-1&base=https://evil.example/api', { headers: { authorization: 'Bearer secret-key' } }),
+  })
+  assert.equal(denied.status, 403)
 })
 
 test('character generation calls GlobalStore and ignores base64 or collage settings', async () => {
@@ -164,7 +232,8 @@ test('character generation calls GlobalStore and ignores base64 or collage setti
     calls.push({ method: init?.method || 'GET', target, body: typeof init?.body === 'string' ? init.body : '' })
     if (init?.method === 'POST') return json({ id: 'routed-task', status: 'queued' })
     if (target.includes('/tasks/')) return json({ status: 'completed', result_url: 'https://cdn.example.com/out.png' })
-    assert.equal(headers.has('authorization'), false)
+    assert.equal(new URL(target, 'http://local').pathname, '/api/globalstore/result')
+    assert.equal(headers.get('authorization'), 'Bearer test-secret')
     return new Response(png, { headers: { 'content-type': 'image/png' } })
   }) as typeof fetch
   const result = await generateCharacterImage({
