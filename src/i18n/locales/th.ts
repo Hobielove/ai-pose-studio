@@ -590,6 +590,8 @@ const dict: Record<string, string> = {
   "[GlobalStore] 请配置 API Key": "[GlobalStore] กรุณาตั้งค่า API Key",
   "[GlobalStore] 提交结果未知：任务可能已创建并开始计费。请在 GlobalStore 核对任务，勿重复提交。": "[GlobalStore] ไม่ทราบผลการส่งงาน งานอาจถูกสร้างและเริ่มคิดค่าแล้ว โปรดตรวจสอบใน GlobalStore และอย่าส่งซ้ำ",
   "[GlobalStore] 下载结果不是有效图片；请恢复任务重试": "[GlobalStore] ผลลัพธ์ที่ดาวน์โหลดไม่ใช่ภาพที่ถูกต้อง กรุณากู้คืนงานแล้วลองใหม่",
+  "[GlobalStore] 结果下载中断；任务 {id} 已保留，可恢复重试。结果链接会过期，请尽快恢复。": "[GlobalStore] การดาวน์โหลดผลลัพธ์ถูกขัดจังหวะ งาน {id} ยังอยู่และกู้คืนได้ ลิงก์ผลลัพธ์จะหมดอายุ กรุณากู้คืนโดยเร็ว",
+  "[GlobalStore] 图片下载失败 HTTP {status}；任务 {id} 已保留，可恢复重试": "[GlobalStore] ดาวน์โหลดภาพไม่สำเร็จ HTTP {status} งาน {id} ยังอยู่และกู้คืนได้",
 }
 
 export default dict

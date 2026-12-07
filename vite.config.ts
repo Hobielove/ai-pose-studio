@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { handleGlobalStoreResult } from './functions/api/globalstore-result.ts'
 import { handleProxy as forwardProxy } from './functions/api/proxy.ts'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -54,6 +55,28 @@ function localAssetsAndProxyPlugin(): Plugin {
     const rawUrl = (req.url || '').split('?')[0]
     if (rawUrl === '/api/proxy') {
       void handleProxy(req, res)
+      return
+    }
+    if (rawUrl === '/api/globalstore/result') {
+      void (async () => {
+        try {
+          const headers = new Headers()
+          for (const [key, value] of Object.entries(req.headers)) {
+            if (typeof value === 'string') headers.set(key, value)
+          }
+          const upstream = await handleGlobalStoreResult({
+            request: new Request(`http://localhost${req.url}`, { method: req.method || 'GET', headers }),
+            env: { PROXY_ALLOWED_ORIGINS: process.env.PROXY_ALLOWED_ORIGINS },
+          })
+          res.statusCode = upstream.status
+          upstream.headers.forEach((value, key) => res.setHeader(key, value))
+          res.end(Buffer.from(await upstream.arrayBuffer()))
+        } catch (err: any) {
+          res.statusCode = 502
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.end(JSON.stringify({ error: { message: err?.message || 'Result download failed' } }))
+        }
+      })()
       return
     }
     const decoded = decodeURIComponent(rawUrl)
