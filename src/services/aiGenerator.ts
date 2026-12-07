@@ -3,6 +3,7 @@ import { generateWithGlobalStore, GLOBALSTORE_MODEL, type GlobalStoreTaskHandle,
 import { toPublicHttpsUrl } from '@/lib/publicUrl'
 import type { ApiConfig, ExtraReferenceImage, ImageProviderId, RecipeState } from '@/types/gallery'
 import { getGptInputFidelity } from '@/lib/gptImageCapabilities'
+import { coerceGptImageSize } from '@/lib/gptImageSize'
 import { applyWorkflowOverrides, getWorkflowImages, validateReferenceCombinations, workflowIdentity, type ComfyObjectInfo } from '@/lib/comfyWorkflowParameters'
 import { poseImagePath, referenceImageUrl } from '@/lib/recipeImages'
 import qwen2509ThreeImageWorkflow from '@/workflows/qwen_image_edit_2509_3img.api.json'
@@ -1593,6 +1594,7 @@ export async function generateCharacterImage(params: {
   // =========================================================================
   if (provider === 'gpt') {
     const g = config.gptParams
+    const size = coerceGptImageSize(model, g.size)
     const inputFidelity = getGptInputFidelity(model, g.inputFidelity)
     const v1 = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`
 
@@ -1603,7 +1605,7 @@ export async function generateCharacterImage(params: {
         prompt,
         images: allImageRefs.map((ref) => ({ image_url: ref })),
       }
-      if (g.size !== 'auto') payload.size = g.size
+      if (size !== 'auto') payload.size = size
       if (g.quality !== 'auto') payload.quality = g.quality
       if (inputFidelity) payload.input_fidelity = inputFidelity
       if (g.background !== 'auto') payload.background = g.background
@@ -1631,7 +1633,7 @@ export async function generateCharacterImage(params: {
       allImageRefs.forEach((du, i) => {
         fd.append('image[]', dataUrlToBlob(du), `ref_${i + 1}.png`)
       })
-      if (g.size !== 'auto') fd.append('size', g.size)
+      if (size !== 'auto') fd.append('size', size)
       if (g.quality !== 'auto') fd.append('quality', g.quality)
       if (inputFidelity) fd.append('input_fidelity', inputFidelity)
       if (g.background !== 'auto') fd.append('background', g.background)
@@ -1655,7 +1657,7 @@ export async function generateCharacterImage(params: {
         { type: 'input_text', text: prompt },
       ]
       const toolCfg: Record<string, any> = { type: 'image_generation' }
-      if (g.size !== 'auto') toolCfg.size = g.size
+      if (size !== 'auto') toolCfg.size = size
       if (g.quality !== 'auto') toolCfg.quality = g.quality
       if (g.background !== 'auto') toolCfg.background = g.background
       if (inputFidelity) toolCfg.input_fidelity = inputFidelity

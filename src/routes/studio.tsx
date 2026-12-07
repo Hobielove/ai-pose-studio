@@ -62,6 +62,14 @@ import {
 import { poseImagePath, poseThumbPath, referenceImageUrl, uploadedReferences } from '@/lib/recipeImages'
 import { useStudio } from '@/store/studioStore'
 import { getGptInputFidelity } from '@/lib/gptImageCapabilities'
+import {
+  GPT_IMAGE_CUSTOM_VALUE,
+  coerceGptImageSize,
+  gptImageAllowsCustomSize,
+  gptImageCustomSizeError,
+  gptImageSizeOptions,
+  isExperimentalGptImageSize,
+} from '@/lib/gptImageSize'
 import type { RandomScope, ReferenceSlot } from '@/lib/randomRecipe'
 import { selectCostumeView } from '@/lib/costumeSources'
 import type {
@@ -140,6 +148,14 @@ function StudioPage() {
   const gptCfg = apiConfig.providers.gpt
   const gptModel = gptCfg.model === 'custom' ? gptCfg.customModel.trim() : gptCfg.model
   const supportsInputFidelity = Boolean(getGptInputFidelity(gptModel, 'high') || getGptInputFidelity(gptModel, 'low'))
+  const gptSizeOptions = gptImageSizeOptions(gptModel)
+  const gptSize = coerceGptImageSize(gptModel, apiConfig.gptParams.size)
+  const gptSizeIsCustom = gptImageAllowsCustomSize(gptModel) && !gptSizeOptions.includes(gptSize)
+  const [gptCustomDraft, setGptCustomDraft] = useState<string | null>(null)
+  const gptCustomShown = gptCustomDraft ?? (gptSizeIsCustom ? gptSize : '1536x864')
+  useEffect(() => {
+    if (gptSize !== apiConfig.gptParams.size) updateGptParams({ size: gptSize })
+  }, [gptSize, apiConfig.gptParams.size, updateGptParams])
 
   const activeWorkflowImages = activeProvider === 'comfyui' && recipe.workflowImagesIdentity === workflowIdentity(apiConfig.comfyuiParams.workflowJson) ? Object.values(recipe.workflowImages || {}) : []
   const defaultPrompt = buildRecipePrompt(activeProvider === 'pixai' ? { ...recipe, extraImages: [] } : recipe, apiConfig.stylePreset, activeWorkflowImages)
@@ -1194,22 +1210,59 @@ function StudioPage() {
                         </SelectContent>
                       </Select>
                     </Field>
-                    <Field label={t('输出尺寸 (size)')}>
+                    <Field
+                      label={t('输出尺寸 (size)')}
+                      hint={
+                        gptImageAllowsCustomSize(gptModel) && isExperimentalGptImageSize(gptSize)
+                          ? t('超过 2560×1440（3686400 像素）的尺寸官方标为实验性。')
+                          : undefined
+                      }
+                    >
                       <Select
-                        value={apiConfig.gptParams.size}
-                        onValueChange={(v) => updateGptParams({ size: v as GptParams['size'] })}
+                        value={gptSizeIsCustom ? GPT_IMAGE_CUSTOM_VALUE : gptSize}
+                        onValueChange={(value) => {
+                          if (value === GPT_IMAGE_CUSTOM_VALUE) {
+                            const next = gptImageCustomSizeError(gptCustomShown) === null && !gptSizeOptions.includes(gptCustomShown)
+                              ? gptCustomShown
+                              : '1536x864'
+                            setGptCustomDraft(next)
+                            updateGptParams({ size: next })
+                            return
+                          }
+                          updateGptParams({ size: value })
+                        }}
                       >
                         <SelectTrigger className="w-full">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="1024x1536">1024x1536</SelectItem>
-                          <SelectItem value="1024x1024">1024x1024</SelectItem>
-                          <SelectItem value="1536x1024">1536x1024</SelectItem>
-                          <SelectItem value="auto">auto</SelectItem>
+                          {gptSizeOptions.map((value) => (
+                            <SelectItem key={value} value={value}>{value}</SelectItem>
+                          ))}
+                          {gptImageAllowsCustomSize(gptModel) && (
+                            <SelectItem value={GPT_IMAGE_CUSTOM_VALUE}>{t('自定义尺寸')}</SelectItem>
+                          )}
                         </SelectContent>
                       </Select>
                     </Field>
+                    {gptSizeIsCustom && (
+                      <Field
+                        label={t('自定义尺寸 (WIDTHxHEIGHT)')}
+                        hint={t(gptImageCustomSizeError(gptCustomShown) ?? '宽和高须为 16 的倍数，单边不超过 3840，长短边不超过 3:1，总像素 655360–8294400。')}
+                      >
+                        <Input
+                          value={gptCustomShown}
+                          onChange={(e) => {
+                            const value = e.target.value.trim()
+                            setGptCustomDraft(value)
+                            if (gptImageCustomSizeError(value) === null) updateGptParams({ size: value })
+                          }}
+                          placeholder="1536x864"
+                          className="bg-background font-mono text-xs"
+                          spellCheck={false}
+                        />
+                      </Field>
+                    )}
                     <Field label={t('渲染质量 (quality)')}>
                       <Select
                         value={apiConfig.gptParams.quality}

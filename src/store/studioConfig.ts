@@ -1,4 +1,5 @@
 import type { ApiConfig, ImageProviderId } from '@/types/gallery'
+import { coerceGptImageSize } from '@/lib/gptImageSize'
 import { PROVIDER_META, DEFAULT_COMFY_PRESET, COMFYUI_WORKFLOW_TEMPLATES } from '@/services/aiGenerator'
 import { DEFAULT_PIXAI_PARAMS, PIXAI_MODEL, PIXAI_MODELS } from '@/services/pixai'
 import { DEFAULT_GLOBALSTORE_PARAMS, GLOBALSTORE_MODEL, isGlobalStoreAspectRatio, isGlobalStoreResolution } from '@/services/globalstore'
@@ -122,6 +123,8 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
     { ...DEFAULT_API_CONFIG.comfyuiParams, configVersion: 1, ...obj.comfyuiParams }
   )
   const activeProvider = obj.activeProvider ?? DEFAULT_API_CONFIG.activeProvider
+  const storedGpt = { ...DEFAULT_API_CONFIG.providers.gpt, ...obj.providers?.gpt }
+  const storedGptModel = (storedGpt.model === 'custom' ? storedGpt.customModel : storedGpt.model) || ''
   // v3 起服务端 CORS 代理默认关闭，仅在切换到 Qwen / Doubao 时自动关联开启
   const useProxy =
     storedVer < 3
@@ -134,7 +137,7 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
     useProxy,
     providers: {
       gemini: { ...DEFAULT_API_CONFIG.providers.gemini, ...obj.providers?.gemini },
-      gpt: { ...DEFAULT_API_CONFIG.providers.gpt, ...obj.providers?.gpt },
+      gpt: storedGpt,
       qwen: { ...DEFAULT_API_CONFIG.providers.qwen, ...obj.providers?.qwen },
       doubao: { ...DEFAULT_API_CONFIG.providers.doubao, ...obj.providers?.doubao },
       pixai: { ...DEFAULT_API_CONFIG.providers.pixai, ...obj.providers?.pixai, model: PIXAI_MODELS.some((entry) => entry.value === obj.providers?.pixai?.model) ? obj.providers!.pixai.model : PIXAI_MODEL, customModel: '' },
@@ -146,7 +149,7 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
       },
       comfyui: comfy.provider,
     },
-    gptParams: { ...DEFAULT_API_CONFIG.gptParams, ...obj.gptParams },
+    gptParams: { ...DEFAULT_API_CONFIG.gptParams, ...obj.gptParams, size: coerceGptImageSize(storedGptModel, obj.gptParams?.size ?? DEFAULT_API_CONFIG.gptParams.size) },
     geminiParams: { ...DEFAULT_API_CONFIG.geminiParams, ...obj.geminiParams },
     qwenParams: { ...DEFAULT_API_CONFIG.qwenParams, ...obj.qwenParams },
     doubaoParams: { ...DEFAULT_API_CONFIG.doubaoParams, ...obj.doubaoParams },
