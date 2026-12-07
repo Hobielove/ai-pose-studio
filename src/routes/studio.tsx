@@ -62,6 +62,31 @@ import {
 import { poseImagePath, poseThumbPath, referenceImageUrl, uploadedReferences } from '@/lib/recipeImages'
 import { useStudio } from '@/store/studioStore'
 import { getGptInputFidelity } from '@/lib/gptImageCapabilities'
+import {
+  GPT_IMAGE_CUSTOM_VALUE,
+  coerceGptImageSize,
+  gptImageAllowsCustomSize,
+  gptImageCustomSizeError,
+  gptImageSizeOptions,
+  isExperimentalGptImageSize,
+} from '@/lib/gptImageSize'
+import { coerceGeminiAspect, coerceGeminiImageSize, geminiAspectOptions, geminiImageSizeOptions } from '@/lib/geminiImageSize'
+import {
+  QWEN_CUSTOM_VALUE,
+  coerceQwenImageSize,
+  qwenImageAllowsCustomSize,
+  qwenImageCustomSizeError,
+  qwenImageSizeOptions,
+} from '@/lib/qwenImageSize'
+import {
+  DOUBAO_CUSTOM_VALUE,
+  coerceDoubaoImageSize,
+  doubaoImageAllowsCustomSize,
+  doubaoImageCustomSizeError,
+  doubaoImageSizeHint,
+  doubaoImageSizeOptions,
+  doubaoSizeFamily,
+} from '@/lib/doubaoImageSize'
 import type { RandomScope, ReferenceSlot } from '@/lib/randomRecipe'
 import { selectCostumeView } from '@/lib/costumeSources'
 import type {
@@ -73,7 +98,6 @@ import type {
   GptParams,
   ImagePassMode,
   ImageProviderId,
-  QwenParams,
   PixAiParams,
 } from '@/types/gallery'
 import { costumeName, portraitStyle, portraitTitle, poseName, t, term } from '@/i18n'
@@ -137,9 +161,57 @@ function StudioPage() {
   const activeProvider = apiConfig.activeProvider
   const providerMeta = PROVIDER_META[activeProvider]
   const providerCfg = apiConfig.providers[activeProvider]
-  const gptCfg = apiConfig.providers.gpt
-  const gptModel = gptCfg.model === 'custom' ? gptCfg.customModel.trim() : gptCfg.model
+  const resolvedModel = (provider: ImageProviderId) => {
+    const cfg = apiConfig.providers[provider]
+    return cfg.model === 'custom' ? cfg.customModel.trim() : cfg.model
+  }
+  const gptModel = resolvedModel('gpt')
+  const geminiModel = resolvedModel('gemini')
+  const qwenModel = resolvedModel('qwen')
+  const doubaoModel = resolvedModel('doubao')
   const supportsInputFidelity = Boolean(getGptInputFidelity(gptModel, 'high') || getGptInputFidelity(gptModel, 'low'))
+  const gptSizeOptions = gptImageSizeOptions(gptModel)
+  const gptSize = coerceGptImageSize(gptModel, apiConfig.gptParams.size)
+  const gptSizeIsCustom = gptImageAllowsCustomSize(gptModel) && !gptSizeOptions.includes(gptSize)
+  const [gptCustomDraft, setGptCustomDraft] = useState<string | null>(null)
+  const gptCustomShown = gptCustomDraft ?? (gptSizeIsCustom ? gptSize : '1536x864')
+  const geminiAspect = coerceGeminiAspect(geminiModel, apiConfig.geminiParams.aspectRatio)
+  const geminiImageSizes = geminiImageSizeOptions(geminiModel)
+  const geminiImageSize = coerceGeminiImageSize(geminiModel, apiConfig.geminiParams.imageSize)
+  const qwenSizeOptions = qwenImageSizeOptions(qwenModel)
+  const qwenSize = coerceQwenImageSize(qwenModel, apiConfig.qwenParams.size)
+  const qwenSizeIsCustom = qwenImageAllowsCustomSize(qwenModel) && !qwenSizeOptions.includes(qwenSize)
+  const [qwenCustomDraft, setQwenCustomDraft] = useState<string | null>(null)
+  const [qwenDraftModel, setQwenDraftModel] = useState(qwenModel)
+  if (qwenModel !== qwenDraftModel) {
+    setQwenDraftModel(qwenModel)
+    setQwenCustomDraft(null)
+  }
+  const qwenCustomShown = qwenCustomDraft ?? (qwenSizeIsCustom ? qwenSize : '1600*1600')
+  const doubaoSizeOptions = doubaoImageSizeOptions(doubaoModel)
+  const doubaoSize = coerceDoubaoImageSize(doubaoModel, apiConfig.doubaoParams.size)
+  const doubaoSizeIsCustom = doubaoImageAllowsCustomSize(doubaoModel) && !doubaoSizeOptions.includes(doubaoSize)
+  const [doubaoCustomDraft, setDoubaoCustomDraft] = useState<string | null>(null)
+  const [doubaoDraftModel, setDoubaoDraftModel] = useState(doubaoModel)
+  if (doubaoModel !== doubaoDraftModel) {
+    setDoubaoDraftModel(doubaoModel)
+    setDoubaoCustomDraft(null)
+  }
+  const doubaoCustomShown = doubaoCustomDraft ?? (doubaoSizeIsCustom ? doubaoSize : '1920x1920')
+  useEffect(() => {
+    if (gptSize !== apiConfig.gptParams.size) updateGptParams({ size: gptSize })
+  }, [gptSize, apiConfig.gptParams.size, updateGptParams])
+  useEffect(() => {
+    if (geminiAspect !== apiConfig.geminiParams.aspectRatio || geminiImageSize !== apiConfig.geminiParams.imageSize) {
+      updateGeminiParams({ aspectRatio: geminiAspect, imageSize: geminiImageSize })
+    }
+  }, [geminiAspect, geminiImageSize, apiConfig.geminiParams.aspectRatio, apiConfig.geminiParams.imageSize, updateGeminiParams])
+  useEffect(() => {
+    if (qwenSize !== apiConfig.qwenParams.size) updateQwenParams({ size: qwenSize })
+  }, [qwenSize, apiConfig.qwenParams.size, updateQwenParams])
+  useEffect(() => {
+    if (doubaoSize !== apiConfig.doubaoParams.size) updateDoubaoParams({ size: doubaoSize })
+  }, [doubaoSize, apiConfig.doubaoParams.size, updateDoubaoParams])
 
   const activeWorkflowImages = activeProvider === 'comfyui' && recipe.workflowImagesIdentity === workflowIdentity(apiConfig.comfyuiParams.workflowJson) ? Object.values(recipe.workflowImages || {}) : []
   const defaultPrompt = buildRecipePrompt(activeProvider === 'pixai' ? { ...recipe, extraImages: [] } : recipe, apiConfig.stylePreset, activeWorkflowImages)
@@ -1137,40 +1209,36 @@ function StudioPage() {
                     </Field>
                     <Field label={t('宽高比 (aspectRatio)')}>
                       <Select
-                        value={apiConfig.geminiParams.aspectRatio}
-                        onValueChange={(v) =>
-                          updateGeminiParams({ aspectRatio: v as GeminiParams['aspectRatio'] })
-                        }
+                        value={geminiAspect}
+                        onValueChange={(value) => updateGeminiParams({ aspectRatio: value })}
                       >
                         <SelectTrigger className="w-full">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="3:4">3:4</SelectItem>
-                          <SelectItem value="9:16">9:16</SelectItem>
-                          <SelectItem value="1:1">1:1</SelectItem>
-                          <SelectItem value="4:3">4:3</SelectItem>
-                          <SelectItem value="16:9">16:9</SelectItem>
+                          {geminiAspectOptions(geminiModel).map((value) => (
+                            <SelectItem key={value} value={value}>{value}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </Field>
-                    <Field label={t('分辨率 (imageSize)')}>
-                      <Select
-                        value={apiConfig.geminiParams.imageSize}
-                        onValueChange={(v) =>
-                          updateGeminiParams({ imageSize: v as GeminiParams['imageSize'] })
-                        }
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="1K">1K</SelectItem>
-                          <SelectItem value="2K">2K</SelectItem>
-                          <SelectItem value="4K">4K</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
+                    {geminiImageSizes.length > 0 && (
+                      <Field label={t('分辨率 (imageSize)')}>
+                        <Select
+                          value={geminiImageSize}
+                          onValueChange={(value) => updateGeminiParams({ imageSize: value })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {geminiImageSizes.map((value) => (
+                              <SelectItem key={value} value={value}>{value}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                    )}
                   </>
                 )}
 
@@ -1194,22 +1262,59 @@ function StudioPage() {
                         </SelectContent>
                       </Select>
                     </Field>
-                    <Field label={t('输出尺寸 (size)')}>
+                    <Field
+                      label={t('输出尺寸 (size)')}
+                      hint={
+                        gptImageAllowsCustomSize(gptModel) && isExperimentalGptImageSize(gptSize)
+                          ? t('超过 2560×1440（3686400 像素）的尺寸官方标为实验性。')
+                          : undefined
+                      }
+                    >
                       <Select
-                        value={apiConfig.gptParams.size}
-                        onValueChange={(v) => updateGptParams({ size: v as GptParams['size'] })}
+                        value={gptSizeIsCustom ? GPT_IMAGE_CUSTOM_VALUE : gptSize}
+                        onValueChange={(value) => {
+                          if (value === GPT_IMAGE_CUSTOM_VALUE) {
+                            const next = gptImageCustomSizeError(gptCustomShown) === null && !gptSizeOptions.includes(gptCustomShown)
+                              ? gptCustomShown
+                              : '1536x864'
+                            setGptCustomDraft(next)
+                            updateGptParams({ size: next })
+                            return
+                          }
+                          updateGptParams({ size: value })
+                        }}
                       >
                         <SelectTrigger className="w-full">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="1024x1536">1024x1536</SelectItem>
-                          <SelectItem value="1024x1024">1024x1024</SelectItem>
-                          <SelectItem value="1536x1024">1536x1024</SelectItem>
-                          <SelectItem value="auto">auto</SelectItem>
+                          {gptSizeOptions.map((value) => (
+                            <SelectItem key={value} value={value}>{value}</SelectItem>
+                          ))}
+                          {gptImageAllowsCustomSize(gptModel) && (
+                            <SelectItem value={GPT_IMAGE_CUSTOM_VALUE}>{t('自定义尺寸')}</SelectItem>
+                          )}
                         </SelectContent>
                       </Select>
                     </Field>
+                    {gptSizeIsCustom && (
+                      <Field
+                        label={t('自定义尺寸 (WIDTHxHEIGHT)')}
+                        hint={t(gptImageCustomSizeError(gptCustomShown) ?? '宽和高须为 16 的倍数，单边不超过 3840，长短边不超过 3:1，总像素 655360–8294400。')}
+                      >
+                        <Input
+                          value={gptCustomShown}
+                          onChange={(e) => {
+                            const value = e.target.value.trim()
+                            setGptCustomDraft(value)
+                            if (gptImageCustomSizeError(value) === null) updateGptParams({ size: value })
+                          }}
+                          placeholder="1536x864"
+                          className="bg-background font-mono text-xs"
+                          spellCheck={false}
+                        />
+                      </Field>
+                    )}
                     <Field label={t('渲染质量 (quality)')}>
                       <Select
                         value={apiConfig.gptParams.quality}
@@ -1286,20 +1391,50 @@ function StudioPage() {
                   <>
                     <Field label={t('输出尺寸 (size)')}>
                       <Select
-                        value={apiConfig.qwenParams.size}
-                        onValueChange={(v) => updateQwenParams({ size: v as QwenParams['size'] })}
+                        value={qwenSizeIsCustom ? QWEN_CUSTOM_VALUE : qwenSize}
+                        onValueChange={(value) => {
+                          if (value === QWEN_CUSTOM_VALUE) {
+                            const next = qwenImageCustomSizeError(qwenCustomShown) === null && !qwenSizeOptions.includes(qwenCustomShown)
+                              ? qwenCustomShown
+                              : '1600*1600'
+                            setQwenCustomDraft(next)
+                            updateQwenParams({ size: next })
+                            return
+                          }
+                          updateQwenParams({ size: value })
+                        }}
                       >
                         <SelectTrigger className="w-full">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="1024*1536">1024*1536</SelectItem>
-                          <SelectItem value="928*1664">928*1664</SelectItem>
-                          <SelectItem value="1328*1328">1328*1328</SelectItem>
-                          <SelectItem value="1664*928">1664*928</SelectItem>
+                          {qwenSizeOptions.map((value) => (
+                            <SelectItem key={value} value={value}>{value === 'auto' ? t('auto（省略 size）') : value}</SelectItem>
+                          ))}
+                          {qwenImageAllowsCustomSize(qwenModel) && (
+                            <SelectItem value={QWEN_CUSTOM_VALUE}>{t('自定义尺寸')}</SelectItem>
+                          )}
                         </SelectContent>
                       </Select>
                     </Field>
+                    {qwenSizeIsCustom && (
+                      <Field
+                        label={t('自定义尺寸 (宽*高)')}
+                        hint={t(qwenImageCustomSizeError(qwenCustomShown) ?? '总像素须在 262144 到 4194304 之间，长短边不超过 8:1。')}
+                      >
+                        <Input
+                          value={qwenCustomShown}
+                          onChange={(e) => {
+                            const value = e.target.value.trim()
+                            setQwenCustomDraft(value)
+                            if (qwenImageCustomSizeError(value) === null) updateQwenParams({ size: value })
+                          }}
+                          placeholder="1600*1600"
+                          className="bg-background font-mono text-xs"
+                          spellCheck={false}
+                        />
+                      </Field>
+                    )}
                     <Field label={t('提示词扩写 (prompt_extend)')}>
                       <div className="flex h-9 items-center justify-between rounded-xl border bg-background px-3">
                         <span className="text-xs text-muted-foreground">
@@ -1324,26 +1459,55 @@ function StudioPage() {
 
                 {activeProvider === 'doubao' && (
                   <>
-                    <Field label={t('输出尺寸 (size)')}>
+                    <Field
+                      label={t('输出尺寸 (size)')}
+                      hint={doubaoSizeFamily(doubaoModel) === '5.5' ? t('16:9 最高规格为 3840x2160。') : undefined}
+                    >
                       <Select
-                        value={apiConfig.doubaoParams.size}
-                        onValueChange={(v) =>
-                          updateDoubaoParams({ size: v as DoubaoParams['size'] })
-                        }
+                        value={doubaoSizeIsCustom ? DOUBAO_CUSTOM_VALUE : doubaoSize}
+                        onValueChange={(value) => {
+                          if (value === DOUBAO_CUSTOM_VALUE) {
+                            const next = doubaoImageCustomSizeError(doubaoModel, doubaoCustomShown) === null && !doubaoSizeOptions.includes(doubaoCustomShown)
+                              ? doubaoCustomShown
+                              : '1920x1920'
+                            setDoubaoCustomDraft(next)
+                            updateDoubaoParams({ size: next })
+                            return
+                          }
+                          updateDoubaoParams({ size: value })
+                        }}
                       >
                         <SelectTrigger className="w-full">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="1728x2304">1728x2304</SelectItem>
-                          <SelectItem value="2K">2K</SelectItem>
-                          <SelectItem value="4K">4K</SelectItem>
-                          <SelectItem value="1440x2560">1440x2560</SelectItem>
-                          <SelectItem value="2048x2048">2048x2048</SelectItem>
-                          <SelectItem value="2560x1440">2560x1440</SelectItem>
+                          {doubaoSizeOptions.map((value) => (
+                            <SelectItem key={value} value={value}>{value}</SelectItem>
+                          ))}
+                          {doubaoImageAllowsCustomSize(doubaoModel) && (
+                            <SelectItem value={DOUBAO_CUSTOM_VALUE}>{t('自定义尺寸')}</SelectItem>
+                          )}
                         </SelectContent>
                       </Select>
                     </Field>
+                    {doubaoSizeIsCustom && (
+                      <Field
+                        label={t('自定义尺寸 (宽x高)')}
+                        hint={t(doubaoImageCustomSizeError(doubaoModel, doubaoCustomShown) ?? doubaoImageSizeHint(doubaoModel))}
+                      >
+                        <Input
+                          value={doubaoCustomShown}
+                          onChange={(e) => {
+                            const value = e.target.value.trim()
+                            setDoubaoCustomDraft(value)
+                            if (doubaoImageCustomSizeError(doubaoModel, value) === null) updateDoubaoParams({ size: value })
+                          }}
+                          placeholder="1920x1920"
+                          className="bg-background font-mono text-xs"
+                          spellCheck={false}
+                        />
+                      </Field>
+                    )}
                     <Field label={t('组图模式 (sequential)')}>
                       <Select
                         value={apiConfig.doubaoParams.sequentialImageGeneration}

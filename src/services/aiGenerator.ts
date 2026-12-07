@@ -3,6 +3,10 @@ import { generateWithGlobalStore, GLOBALSTORE_MODEL, type GlobalStoreTaskHandle,
 import { toPublicHttpsUrl } from '@/lib/publicUrl'
 import type { ApiConfig, ExtraReferenceImage, ImageProviderId, RecipeState } from '@/types/gallery'
 import { getGptInputFidelity } from '@/lib/gptImageCapabilities'
+import { coerceGptImageSize } from '@/lib/gptImageSize'
+import { coerceGeminiAspect, coerceGeminiImageSize, geminiSendsImageSize } from '@/lib/geminiImageSize'
+import { qwenSizeForRequest } from '@/lib/qwenImageSize'
+import { coerceDoubaoImageSize } from '@/lib/doubaoImageSize'
 import { applyWorkflowOverrides, getWorkflowImages, validateReferenceCombinations, workflowIdentity, type ComfyObjectInfo } from '@/lib/comfyWorkflowParameters'
 import { poseImagePath, referenceImageUrl } from '@/lib/recipeImages'
 import qwen2509ThreeImageWorkflow from '@/workflows/qwen_image_edit_2509_3img.api.json'
@@ -1593,6 +1597,7 @@ export async function generateCharacterImage(params: {
   // =========================================================================
   if (provider === 'gpt') {
     const g = config.gptParams
+    const size = coerceGptImageSize(model, g.size)
     const inputFidelity = getGptInputFidelity(model, g.inputFidelity)
     const v1 = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`
 
@@ -1603,7 +1608,7 @@ export async function generateCharacterImage(params: {
         prompt,
         images: allImageRefs.map((ref) => ({ image_url: ref })),
       }
-      if (g.size !== 'auto') payload.size = g.size
+      if (size !== 'auto') payload.size = size
       if (g.quality !== 'auto') payload.quality = g.quality
       if (inputFidelity) payload.input_fidelity = inputFidelity
       if (g.background !== 'auto') payload.background = g.background
@@ -1631,7 +1636,7 @@ export async function generateCharacterImage(params: {
       allImageRefs.forEach((du, i) => {
         fd.append('image[]', dataUrlToBlob(du), `ref_${i + 1}.png`)
       })
-      if (g.size !== 'auto') fd.append('size', g.size)
+      if (size !== 'auto') fd.append('size', size)
       if (g.quality !== 'auto') fd.append('quality', g.quality)
       if (inputFidelity) fd.append('input_fidelity', inputFidelity)
       if (g.background !== 'auto') fd.append('background', g.background)
@@ -1655,7 +1660,7 @@ export async function generateCharacterImage(params: {
         { type: 'input_text', text: prompt },
       ]
       const toolCfg: Record<string, any> = { type: 'image_generation' }
-      if (g.size !== 'auto') toolCfg.size = g.size
+      if (size !== 'auto') toolCfg.size = size
       if (g.quality !== 'auto') toolCfg.quality = g.quality
       if (g.background !== 'auto') toolCfg.background = g.background
       if (inputFidelity) toolCfg.input_fidelity = inputFidelity
@@ -1717,13 +1722,10 @@ export async function generateCharacterImage(params: {
         })),
         { text: prompt },
       ]
-      const isGemini3 = model.includes('gemini-3')
-      const imageConfig: Record<string, string> = {
-        aspectRatio: gm.aspectRatio,
-      }
-      if (isGemini3 && gm.imageSize) {
-        imageConfig.imageSize = gm.imageSize
-      }
+      const aspectRatio = coerceGeminiAspect(model, gm.aspectRatio)
+      const imageSize = coerceGeminiImageSize(model, gm.imageSize)
+      const imageConfig: Record<string, string> = { aspectRatio }
+      if (geminiSendsImageSize(model)) imageConfig.imageSize = imageSize
 
       res = await smartFetch(
         url,
@@ -1747,7 +1749,7 @@ export async function generateCharacterImage(params: {
     } else {
       const v1 = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`
       const content = [
-        { type: 'text', text: `${prompt}\n(Output aspect ratio: ${gm.aspectRatio}, resolution: ${gm.imageSize})` },
+        { type: 'text', text: `${prompt}\n(Output aspect ratio: ${coerceGeminiAspect(model, gm.aspectRatio)}${geminiSendsImageSize(model) ? `, resolution: ${coerceGeminiImageSize(model, gm.imageSize)}` : ''})` },
         ...allImageRefs.map((ref) => ({ type: 'image_url', image_url: { url: ref } })),
       ]
       res = await smartFetch(
@@ -1774,6 +1776,7 @@ export async function generateCharacterImage(params: {
   // =========================================================================
   else if (provider === 'qwen') {
     const qw = config.qwenParams
+    const qwenSize = qwenSizeForRequest(model, qw.size)
     const endpoint = baseUrl.includes('/services/aigc/')
       ? baseUrl
       : `${baseUrl.replace(/\/api\/v1$/, '')}/api/v1/services/aigc/multimodal-generation/generation`
@@ -1803,7 +1806,7 @@ export async function generateCharacterImage(params: {
             ],
           },
           parameters: {
-            size: qw.size,
+            ...(qwenSize ? { size: qwenSize } : {}),
             n: qw.n || 1,
             prompt_extend: qw.promptExtend,
             watermark: qw.watermark,
@@ -1841,7 +1844,7 @@ export async function generateCharacterImage(params: {
           model,
           prompt,
           image: allImageRefs, // Seedream 4.0 / 4.5 / 5.0 原生支持传入多张参考图 URL 数组或 Base64 数组
-          size: db.size,
+          size: coerceDoubaoImageSize(model, db.size),
           sequential_image_generation: db.sequentialImageGeneration,
           watermark: db.watermark,
           response_format: db.responseFormat,
